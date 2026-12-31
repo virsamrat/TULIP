@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>A rose for you</title>
+<style>
+html,body{margin:0;height:100%;background:#07040a;overflow:hidden;font-family:ui-monospace,Menlo,Consolas,monospace;color:#f7e9ee}
+canvas{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#hud{position:fixed;left:16px;top:calc(14px + env(safe-area-inset-top));font-size:11px;opacity:.85;pointer-events:none}
+#hud b{display:block;font-size:22px;margin:2px 0 8px}
+#end{position:fixed;left:0;right:0;bottom:11%;text-align:center;padding:0 20px;font:italic 20px Georgia,serif;line-height:1.6;opacity:0;transition:opacity 2s;pointer-events:none;text-shadow:0 0 12px #000}
+#end strong{display:block;font-size:30px;color:#ff9fbd;font-weight:400}
+.bar{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:0;right:0;display:flex;gap:10px;justify-content:center}
+button{background:#1b0f18cc;color:#ffd5e1;border:1px solid #6b3449;border-radius:20px;padding:9px 18px;font:13px inherit;cursor:pointer}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud">sentences<b id="n">0</b>languages<b id="l">0</b></div>
+<div id="end"></div>
+<div class="bar"><button id="replay">↻ Replay</button><button id="music">♪ Music</button></div>
+<script>
+// ===== CHANGE THESE =====
+const TO_NAME = "";                                   // e.g. "Sara"
+const MESSAGE = "Every language has its own words.\nAll of mine are for you.";
+// ========================
+
+const LOVE = ["I love you","Te amo","Je t’aime","Ti amo","Ich liebe dich","Eu te amo","Ik hou van jou","Jag älskar dig","Jeg elsker dig","Jeg elsker deg","Ég elska þig","Minä rakastan sinua","Ma armastan sind","Es tevi mīlu","Aš tave myliu","Kocham cię","Miluji tě","Ľúbim ťa","Szeretlek","Te iubesc","Volim te","Ljubim te","Обичам те","Те сакам","Я тебя люблю","Я тебе кохаю","Я цябе кахаю","Σ’ αγαπώ","Të dua","Seni seviyorum","Mən səni sevirəm","Men seni sevaman","Мен сені сүйемін","Би чамд хайртай","ես քեզ սիրում եմ","მე შენ მიყვარხარ","אני אוהב אותך","أنا أحبك","دوستت دارم","میں تم سے پیار کرتا ہوں","زه تا سره مینه لرم","मैं तुमसे प्यार करता हूँ","আমি তোমাকে ভালোবাসি","ਮੈਂ ਤੈਨੂੰ ਪਿਆਰ ਕਰਦਾ ਹਾਂ","હું તને પ્રેમ કરું છું","माझे तुझ्यावर प्रेम आहे","म तिमीलाई माया गर्छु","நான் உன்னை காதலிக்கிறேன்","నేను నిన్ను ప్రేమిస్తున్నాను","ನಾನು ನಿನ್ನನ್ನು ಪ್ರೀತಿಸುತ್ತೇನೆ","ഞാൻ നിന്നെ സ്നേഹിക്കുന്നു","මම ඔයාට ආදරෙයි","ฉันรักคุณ","ຂ້ອຍຮັກເຈົ້າ","ខ្ញុំស្រលាញ់អ្នក","ငါ မင်းကို ချစ်တယ်","我爱你","愛してる","사랑해","Anh yêu em","Aku cinta kamu","Saya cintakan awak","Mahal kita","Nakupenda","Ek is lief vir jou","Ngiyakuthanda","Ndiyakuthanda","Mo nifẹ rẹ","Ina son ka","Ahụrụ m gị n’anya","Waan ku jeclahay","Is breá liom tú","Tha gaol agam ort","Rwy’n dy garu di","Maite zaitut","T’estimo","Ámote","Mi amas vin","Te amo multum","Mwen renmen ou","Aloha au iā ‘oe","Rohayhu","Aroha au ki a koe"];
+const LANGS = LOVE.length;
+
+const cv=document.getElementById('c'), gl=cv.getContext('webgl2',{antialias:true,alpha:false});
+if(!gl){document.body.innerHTML='<p style="padding:30px">Please open this in Chrome, Safari, Edge or Firefox.</p>';throw 0}
+
+/* text atlas */
+const A=2048, at=document.createElement('canvas'); at.width=at.height=A;
+const g=at.getContext('2d'); g.font='600 34px Georgia,"Noto Serif",serif'; g.fillStyle='#fff'; g.textBaseline='middle';
+const boxes=[]; let x=4,y=0;
+for(const t of LOVE){const w=Math.ceil(g.measureText(t).width)+8; if(x+w>A){x=4;y+=58} g.fillText(t,x+4,y+29); boxes.push([x/A,y/A,w/A,56/A,w/56]); x+=w+8}
+// sharper copy of "I love you" (same lettering, 5x) so the close-up is not blurry
+const HW=(Math.ceil(g.measureText(LOVE[0]).width)+8)*5;
+g.font='600 170px Georgia,"Noto Serif",serif'; g.fillText(LOVE[0],20,A-140);
+const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA,gl.RGBA,gl.UNSIGNED_BYTE,at); gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR_MIPMAP_LINEAR);
+
+/* instances: part, layer, angle, u | v, seed, size, - | atlas box */
+let seed=7; const R=()=>(seed=(seed*16807)%2147483647)/2147483647;
+const D=[]; let k=0;
+function add(part,layer,phi,u,v,size){const b=boxes[k++%LANGS]; D.push(part,layer,phi,u, v,R(),size,b[4], b[0],b[1],b[2],b[3])}
+const COUNTS=[5,5,6,7,7,8];
+COUNTS.forEach((n,L)=>{for(let p=0;p<n;p++){const phi=p/n*6.2832+L*2.4;
+  const m=300+L*85;
+  for(let i=0;i<m;i++) add(0,L/5,phi,Math.sqrt(R())*.98+.02,R()*2-1,.028+R()*.012);
+  for(let i=0;i<70;i++) add(0,L/5,phi,.985+R()*.015,i/69*2-1,.026);      // petal edge
+}});
+for(let i=0;i<1100;i++) add(1,0,R()*6.2832,R(),0,.045);                   // stem
+[[.3,.6],[.55,3.7],[.74,1.9]].forEach(([h,a])=>{for(let i=0;i<420;i++) add(2,h,a,R(),R()*2-1,.032)});
+for(let p=0;p<5;p++) for(let i=0;i<130;i++) add(3,0,p/5*6.2832,R(),R()*2-1,.028); // sepals
+const N=D.length/12;
+for(let i=0;i<LANGS;i++) add(4,i/LANGS,i*2.39996,R(),0,.09+R()*.07);  // big floating words
+const TOTAL=D.length/12;
+
+const VS=`#version 300 es
+layout(location=0) in vec4 a; layout(location=1) in vec4 b; layout(location=2) in vec4 box;
+uniform mat4 M; uniform float T,bloom,build,asp,focus; uniform int hero; uniform vec3 heroPos; uniform vec4 heroBox; out vec2 uv; out vec4 col;
+vec3 surf(float part,float L,float phi,float u,float v){
+  if(part<.5){
+    float open=mix(.08+L*.22, .35+L*1.2, bloom);
+    float curl=mix(-.55, .15+L*.35, bloom);
+    float len=.42+L*.68;
+    float th=open+curl*(u-.5);
+    float r=.04+L*.07+len*(sin(th)*u + (1.-bloom)*.32*sin(u*3.1416));
+    float h=len*cos(th)*u + .14*(1.-L);
+    float w=len*(.62+.1*L)*pow(sin(min(u,1.)*2.2+.05),.6);
+    if(u>.8) w*=sqrt(max(0.,1.-pow((u-.8)/.22,2.)));
+    float an=phi + v*min(w/max(r,.16),1.25);
+    h+=v*v*.1*u + sin(v*8.+phi*3.)*.035*u*u*(.4+L) + cos(v*17.+phi)*.012*u*u;
+    return vec3(cos(an)*r,h,sin(an)*r);
+  }
+  if(part<1.5){ float h=-u*2.6; return vec3(.09*sin(u*2.5)+cos(phi)*.045,h,sin(phi)*.045); }
+  if(part<2.5){ float w=sin(u*3.1416)*.2*(1.-u*.35); float r=u*.75;
+    vec2 d=vec2(cos(phi),sin(phi)), s=vec2(-d.y,d.x); vec2 p=d*r+s*v*w;
+    return vec3(p.x+.09*sin(L*2.5), -L*2.6+sin(u*2.4)*.22+abs(v)*.05, p.y); }
+  float r=.05+u*.55; float an=phi+v*(1.-u)*.55; return vec3(cos(an)*r, -.02-u*u*.2*bloom+u*u*.3*(1.-bloom), sin(an)*r);
+}
+void main(){
+  vec2 q=vec2(gl_VertexID&1, gl_VertexID>>1);
+  float part=a.x,L=a.y,phi=a.z,u=a.w,v=b.x,s=b.y;
+  if(part>3.5){
+    float al=max(smoothstep(12.2,13.6,T)*(1.-smoothstep(17.,18.5,T)), .8*(1.-smoothstep(3.,5.5,T))*step(.55,s));
+    float an=phi+T*.12, rr=.35+u*.9;
+    gl_Position=M*vec4(cos(an)*rr, (L-.5)*1.7+.1, sin(an)*rr,1);
+    gl_Position.xy+=vec2((q.x-.5)*b.z*b.w/asp, (.5-q.y)*b.z)*2.2*min(asp,1.);
+    uv=box.xy+q*box.zw; col=vec4(mix(vec3(.55,.95,.75),vec3(1.,.93,.95),step(.6,s)),al); return;
+  }
+  vec3 p=surf(part,L,phi,u,v), tx, ty;
+  if(part>.5 && part<1.5){ tx=vec3(0,-1,0); ty=vec3(-sin(phi),0,cos(phi)); }
+  else { tx=normalize(surf(part,L,phi,u,v+.02)-surf(part,L,phi,u,v-.02));
+         ty=normalize(surf(part,L,phi,u+.01,v)-surf(part,L,phi,u-.01,v)); }
+  float t=clamp(build*1.7-s*.7,0.,1.); t=t*t*(3.-2.*t);
+  vec3 from=vec3((fract(s*91.7)-.5)*9. + sin(T*.7+s*40.)*.5, (fract(s*37.3)-.6)*5., (fract(s*53.1)-.5)*3.);
+  vec3 dx=normalize(mix(vec3(1,0,0),tx,t)), dy=normalize(mix(vec3(0,1,0),ty,t));
+  float near=1.-smoothstep(.045,.13,distance(p,heroPos));
+  if(gl_InstanceID==hero) p.y+=.016*focus;                  // lift the real one just above its neighbours
+  p=mix(from,p,t) + dx*(q.x-.5)*b.z*b.w + dy*(.5-q.y)*b.z;
+  gl_Position=M*vec4(p,1);
+  uv=box.xy+q*box.zw;
+  vec3 pink=mix(vec3(.62,.09,.27), vec3(1.,.58,.7), clamp(u*.85+L*.2+(s-.5)*.45,0.,1.));
+  if(part<.5 && u>.983) pink=vec3(1.,.78,.84);
+  vec3 green=mix(vec3(.1,.45,.3),vec3(.5,.9,.65),s);
+  if(part<.5) pink*=.82+.3*mod(floor(L*5.+.5),2.);
+  col=vec4(part<.5?pink:green, mix(.55,.9,t));
+  if(part<.5||part>2.5) col.a*=mix(1., .5*smoothstep(1.2,1.9,gl_Position.w), focus); // clear petals in front of the leaf
+  if(gl_InstanceID==hero){
+    col=mix(col,vec4(1.,.93,.95,1.),focus);
+    if(focus>.5) uv=heroBox.xy+q*heroBox.zw;
+  } else col.a*=1.-.86*focus*near;                           // quieten the letters around it
+}`;
+const FS=`#version 300 es
+precision mediump float; uniform sampler2D S; in vec2 uv; in vec4 col; out vec4 o;
+void main(){ float al=texture(S,uv,-.4).a; float x=al*col.a; if(x<.03) discard; o=vec4(col.rgb,x); }`;
+function sh(t,s){const o=gl.createShader(t);gl.shaderSource(o,s);gl.compileShader(o);if(!gl.getShaderParameter(o,gl.COMPILE_STATUS))console.error(gl.getShaderInfoLog(o));return o}
+const P=gl.createProgram(); gl.attachShader(P,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(P,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(P); gl.useProgram(P);
+gl.bindBuffer(gl.ARRAY_BUFFER,gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array(D),gl.STATIC_DRAW);
+for(let i=0;i<3;i++){gl.enableVertexAttribArray(i);gl.vertexAttribPointer(i,4,gl.FLOAT,false,48,i*16);gl.vertexAttribDivisor(i,1)}
+const U=n=>gl.getUniformLocation(P,n), uM=U('M'),uT=U('T'),uB=U('bloom'),uBd=U('build'),uA=U('asp'), uF=U('focus');
+
+/* find an "I love you" that is already written on the first leaf */
+let HERO=-1, best=1e9;
+for(let i=0;i<N;i++){const o=i*12;
+  if(D[o]!==2 || D[o+1]!==.3 || D[o+8]!==boxes[0][0] || D[o+9]!==boxes[0][1]) continue;
+  const score=Math.abs(D[o+3]-.55)+Math.abs(D[o+4])*.3; if(score<best){best=score;HERO=i}}
+const [,hL,hA,hu,hv]=D.slice(HERO*12,HERO*12+5), hr=hu*.75, hw=Math.sin(hu*3.1416)*.2*(1-hu*.35);
+const HP=[Math.cos(hA)*hr-Math.sin(hA)*hv*hw+.09*Math.sin(hL*2.5), -hL*2.6+Math.sin(hu*2.4)*.22+Math.abs(hv)*.05, Math.sin(hA)*hr+Math.cos(hA)*hv*hw];
+gl.uniform1i(U('hero'),HERO); gl.uniform3fv(U('heroPos'),HP); gl.uniform4f(U('heroBox'),0,(A-280)/A,HW/A,280/A)
+gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA,gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.DEPTH_TEST);
+
+/* camera keyframes: time, distance, pitch, lookY */
+const K=[[0,4.6,.18,-.35],[7,4.1,.22,-.2],[11,3.3,.8,.15],[13.5,1.15,1.05,.2],[16,1.0,.7,.1],[19,3.0,.6,-.1],[22.5,.7,1.05,-.575],[26,.2,1.3,-.575],[29,.175,1.34,-.575],[32.5,3.9,.4,-.3],[35,5.4,.22,-.95]];
+const sm=(a,b,t)=>{t=Math.min(1,Math.max(0,(t-a)/(b-a)));return t*t*(3-2*t)};
+function cam(t){let i=0;while(i<K.length-2&&t>K[i+1][0])i++;const a=K[i],b=K[i+1],s=sm(a[0],b[0],t);return [1,2,3].map(j=>a[j]+(b[j]-a[j])*s)}
+
+let start=performance.now(), yaw=0, pitchAdd=0, zoom=1, drag=null, pinch=0; const pts=new Map();
+cv.onpointerdown=e=>{pts.set(e.pointerId,[e.clientX,e.clientY]);cv.setPointerCapture(e.pointerId);pinch=0};
+cv.onpointerup=cv.onpointercancel=e=>{pts.delete(e.pointerId);pinch=0};
+cv.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;
+  if(pts.size===1){yaw+=(e.clientX-p[0])*.008;pitchAdd=Math.max(-.6,Math.min(.8,pitchAdd+(e.clientY-p[1])*.005))}
+  p[0]=e.clientX;p[1]=e.clientY;
+  if(pts.size===2){const [m,n]=[...pts.values()],d=Math.hypot(m[0]-n[0],m[1]-n[1]);if(pinch)zoom=Math.max(.4,Math.min(2,zoom*pinch/d));pinch=d}};
+cv.addEventListener('wheel',e=>{zoom=Math.max(.4,Math.min(2,zoom*(1+e.deltaY*.001)))},{passive:true});
+
+const end=document.getElementById('end');
+if(TO_NAME){const s=document.createElement('strong');s.textContent="For "+TO_NAME;end.append(s)}
+MESSAGE.split('\n').forEach(m=>{const d=document.createElement('div');d.textContent=m;end.append(d)});
+document.getElementById('replay').onclick=()=>{start=performance.now();yaw=pitchAdd=0;zoom=1};
+
+/* soft original music, made in code */
+let ac,timer;
+document.getElementById('music').onclick=e=>{
+  if(timer){clearInterval(timer);timer=0;ac.close();e.target.textContent='♪ Music';return}
+  ac=new (window.AudioContext||window.webkitAudioContext)(); let i=0;
+  const notes=[0,7,12,16,-3,4,9,12,-7,0,5,9,-5,2,7,11];
+  const play=()=>{const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.type='triangle';
+    o.frequency.value=261.63*2**(notes[i++%16]/12);v.gain.setValueAtTime(0,t);v.gain.linearRampToValueAtTime(.12,t+.03);v.gain.exponentialRampToValueAtTime(.001,t+2);
+    o.connect(v).connect(ac.destination);o.start(t);o.stop(t+2.1)};
+  play();timer=setInterval(play,420);e.target.textContent='♪ Stop';
+};
+
+const nEl=document.getElementById('n'), lEl=document.getElementById('l');
+function frame(now){
+  const t=(window.FIXED_T!==undefined)?window.FIXED_T:(now-start)/1000;
+  const d=Math.min(devicePixelRatio||1,2), W=innerWidth*d|0, H=innerHeight*d|0;
+  if(cv.width!==W||cv.height!==H){cv.width=W;cv.height=H}
+  gl.viewport(0,0,W,H); gl.clearColor(.027,.016,.04,1); gl.clear(gl.COLOR_BUFFER_BIT|gl.DEPTH_BUFFER_BIT);
+  let [dist,pitch,ly]=cam(t); const asp=W/H;
+  const focus=sm(19,22.5,t)*(1-sm(29,32.5,t));               // 0 = flower, 1 = leaf shot
+  const pm=Math.max(1,.72/asp); dist*=zoom*(pm+(1-pm)*focus); pitch+=pitchAdd*(1-focus);
+  const turn=Math.atan2(Math.sin(hA+1.5708-t*.22),Math.cos(hA+1.5708-t*.22));  // swing so the words read level
+  const ry=t*.22+yaw*(1-focus)+turn*focus, f=2.2, c=Math.cos(ry), s=Math.sin(ry), cp=Math.cos(pitch), sp=Math.sin(pitch);
+  const tx=HP[0]*focus, tz=HP[2]*focus, ty=ly+(HP[1]+.016-ly)*focus;  // aim at the words
+  // view = T(0,0,-dist) * Rx(pitch) * Ry(ry) * T(-target)
+  const row=(a,b,d,off)=>[a,b,d,-(a*tx+b*ty+d*tz)+off];
+  const r0=row(c,0,s,0), r1=row(sp*s,cp,-sp*c,0), r2=row(-cp*s,sp,cp*c,-dist);
+  const n=.05, fa=40, m=new Float32Array(16);
+  for(let j=0;j<4;j++){const w=j===3?1:0; 
+    m[j*4]=(f/asp)*Math.min(asp,1)*r0[j]; m[j*4+1]=f*Math.min(asp,1)*r1[j];
+    m[j*4+2]=-(fa+n)/(fa-n)*r2[j]-2*fa*n/(fa-n)*w; m[j*4+3]=-r2[j]}
+  gl.uniformMatrix4fv(uM,false,m); gl.uniform1f(uT,t); gl.uniform1f(uB,sm(7,12.5,t)); gl.uniform1f(uBd,sm(0,6.5,t));
+  gl.uniform1f(uA,asp); gl.uniform1f(uF,focus);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP,0,4,TOTAL);
+  nEl.textContent=Math.round(N*sm(0,6.5,t)).toLocaleString('en'); lEl.textContent=Math.round(LANGS*sm(0,6.5,t));
+  end.style.opacity=t>34?1:0;
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
